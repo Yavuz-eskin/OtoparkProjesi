@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="tr">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Otopark Sistemi</title>
+    <link rel="stylesheet" href="style.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+</head>
+
+<body>
+
+    <div class="container">
+        <header>
+            <h1>Otopark Sistemi</h1>
+            <nav>
+                <!-- Yönetici paneli linki gizlendi -->
+            </nav>
+        </header>
+
+        <!-- Tarifeler -->
+        <div class="card">
+            <h3>Güncel Tarifeler</h3>
+            <div id="tariff-list">Yükleniyor...</div>
+        </div>
+
+        <!-- Park Durumu -->
+        <div class="card">
+            <h3>Park Yerleri</h3>
+            <p class="text-muted">Boş bir yeri seçerek park edebilirsiniz.</p>
+            <div id="slots-container" class="slots-grid">Loading...</div>
+        </div>
+
+        <!-- İşlemler -->
+        <div class="card">
+            <h3>İşlemler</h3>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 2rem;">
+                <!-- Park Etme -->
+                <div id="park-form" style="display:none; border-right: 1px solid #374151; padding-right: 1rem;">
+                    <h4>Araç Girişi</h4>
+                    <p>Seçilen Park Yeri: <strong id="selected-slot">Yok</strong></p>
+                    <div id="park-error-msg"
+                        style="color:#ef4444; display:none; margin-bottom:1rem; padding:0.5rem; background:rgba(239,68,68,0.1); border-radius:4px;">
+                    </div>
+                    <input type="text" id="plate-input" placeholder="Plaka Giriniz (örn. 34ABC123)"
+                        oninput="this.value = this.value.toUpperCase()">
+                    <button onclick="parkCar()">Park Et</button>
+                </div>
+
+                <!-- Araç Çıkışı -->
+                <div>
+                    <h4>Araç Çıkışı / Ödeme</h4>
+                    <input type="text" id="code-input" placeholder="Güvenlik Kodu Giriniz">
+                    <button onclick="checkFee()">Ücret Sorgula</button>
+                    <div id="payment-info"
+                        style="display:none; margin-top:1rem; padding:1rem; background:#374151; border-radius:8px;">
+                        <p>Süre: <span id="duration-display"></span></p>
+                        <p>Tutar: <strong id="fee-display" style="color:var(--success); font-size:1.2rem;"></strong></p>
+                        <p id="approval-status" style="color:orange;">Yönetici onayı bekleniyor...</p>
+                        <button id="exit-btn" onclick="completeExit()"
+                            style="background:var(--success); margin-top:0.5rem; display:none;">Çıkış Yap</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = '/api/parking';
+        let currentSlot = null;
+
+        async function loadTariffs() {
+            const res = await fetch(API_BASE + '/tariffs');
+            const data = await res.json();
+            const html = data.map(t => `<span>${t.name}: <strong>${t.hourlyRate} TL</strong></span>`).join(' | ');
+            document.getElementById('tariff-list').innerHTML = html;
+        }
+
+        async function loadSlots() {
+            const res = await fetch(API_BASE + '/slots');
+            const slots = await res.json();
+            const container = document.getElementById('slots-container');
+            container.innerHTML = '';
+
+            slots.forEach(slot => {
+                const div = document.createElement('div');
+                div.className = `slot ${slot.occupied ? 'occupied' : 'empty'}`;
+                div.textContent = slot.id;
+
+                if (!slot.occupied) {
+                    div.onclick = () => selectSlot(slot.id);
+                }
+                container.appendChild(div);
+            });
+        }
+
+        function selectSlot(id) {
+            currentSlot = id;
+            document.getElementById('selected-slot').textContent = id;
+            document.getElementById('park-form').style.display = 'block';
+        }
+
+        async function parkCar() {
+            const plate = document.getElementById('plate-input').value;
+            if (!plate || !currentSlot) return alert('Lütfen plaka ve yer seçiniz');
+
+            const errorDiv = document.getElementById('park-error-msg');
+            errorDiv.style.display = 'none';
+
+            const res = await fetch(`${API_BASE}/park?plate=${plate}&slotId=${currentSlot}`, {
+                method: 'POST'
+            });
+            const data = await res.json();
+
+            if (data.status === 'success') {
+                // Show result in UI instead of alert
+                const form = document.getElementById('park-form');
+                form.innerHTML = `
+                    <div style="background:var(--success); padding:1rem; border-radius:8px; text-align:center;">
+                        <h4>✅ Park Başarılı!</h4>
+                        <p>Güvenlik Kodunuz:</p>
+                        <h2 id="security-code-display" style="background:rgba(0,0,0,0.2); padding:0.5rem; border-radius:4px;">${data.securityCode}</h2>
+                        <p><small>Çıkış yaparken bu koda ihtiyacınız olacak.</small></p>
+                        <button onclick="location.reload()" style="margin-top:1rem;">Tamam</button>
+                    </div>
+                `;
+            } else {
+                errorDiv.textContent = data.message;
+                errorDiv.style.display = 'block';
+            }
+        }
+
+        async function checkFee() {
+            const code = document.getElementById('code-input').value;
+            if (!code) return;
+
+            const res = await fetch(`${API_BASE}/request-pickup?code=${code}`, { method: 'POST' });
+            const data = await res.json();
+
+            if (data.status === 'success') {
+                document.getElementById('payment-info').style.display = 'block';
+                document.getElementById('duration-display').textContent = data.duration;
+                document.getElementById('fee-display').textContent = data.fee;
+
+                // Start polling for approval
+                pollForApproval(code);
+            } else {
+                alert('Hata: ' + data.message);
+            }
+        }
+
+        async function pollForApproval(code) {
+            const statusElem = document.getElementById('approval-status');
+            const btn = document.getElementById('exit-btn');
+
+            const interval = setInterval(async () => {
+                const res = await fetch(`${API_BASE}/check-exit-status?code=${code}`);
+                const data = await res.json();
+
+                if (data.ready) {
+                    clearInterval(interval);
+                    statusElem.textContent = "Ödeme Onaylandı! Çıkış yapabilirsiniz.";
+                    statusElem.style.color = "var(--success)";
+                    btn.style.display = "block";
+                }
+            }, 2000); // Check every 2 seconds
+        }
+
+        async function completeExit() {
+            const code = document.getElementById('code-input').value;
+            const res = await fetch(`${API_BASE}/complete-exit?code=${code}`, { method: 'POST' });
+            const data = await res.json();
+
+            if (data.status === 'success') {
+                alert('Çıkış Başarılı. İyi yolculuklar!');
+                location.reload();
+            } else {
+                alert('Hata: ' + data.message);
+            }
+        }
+        loadTariffs();
+        loadSlots();
+    </script>
+
+</body>
+
+</html>

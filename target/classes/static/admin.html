@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="tr">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Yönetici Paneli - Otopark</title>
+    <link rel="stylesheet" href="style.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+</head>
+
+<body>
+
+    <div class="container">
+        <header>
+            <h1> Yönetici Paneli</h1>
+            <nav>
+                <a href="index.html" class="nav-link">← Ana Sayfa</a>
+            </nav>
+        </header>
+
+        <div class="card">
+            <h3> Tarife Yönetimi</h3>
+            <div id="tariff-editor">Loading...</div>
+        </div>
+
+        <div class="card">
+            <h3> Park Yeri Yönetimi</h3>
+            <div style="display:flex; gap:1rem; margin-bottom:1rem;">
+                <input type="text" id="new-slot-id" placeholder="Yeni Yer Adı (örn. P-100)" style="margin:0;">
+                <button onclick="addSlot()" style="width:auto;">Ekle</button>
+            </div>
+            <div id="admin-slots-grid" class="slots-grid">Loading...</div>
+        </div>
+
+        <div class="card">
+            <h3> Ödeme Onayları</h3>
+            <p class="text-muted" style="margin-bottom:1rem;">Aşağıdaki listede onayı bekleyen ödemeler görünmektedir.
+            </p>
+            <div id="pending-payments-list">
+                <em>Onay bekleyen ödeme yok.</em>
+            </div>
+        </div>
+
+        <div class="card">
+            <h3> Geçmiş Kayıtlar</h3>
+            <table>
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Plaka</th>
+                        <th>Slot</th>
+                        <th>Giriş</th>
+                        <th>Çıkış</th>
+                        <th>Ücret</th>
+                        <th>Durum</th>
+                    </tr>
+                </thead>
+                <tbody id="history-table">
+                    <!-- Rows -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = '/api/parking';
+        const API_ADMIN = '/api/admin';
+
+        async function loadTariffs() {
+            const res = await fetch(API_BASE + '/tariffs');
+            const data = await res.json();
+
+            const container = document.getElementById('tariff-editor');
+            container.innerHTML = '';
+
+            data.forEach(t => {
+                const div = document.createElement('div');
+                div.style.marginBottom = '1rem';
+                div.innerHTML = `
+                <div style="display:flex; gap:1rem; align-items:center;">
+                    <strong style="width:100px;">${t.name}</strong>
+                    <input type="number" value="${t.hourlyRate}" id="rate-${t.id}" style="width:100px; margin:0;">
+                    <button onclick="updateTariff(${t.id})" style="width:auto;">Güncelle</button>
+                </div>
+            `;
+                container.appendChild(div);
+            });
+        }
+
+        async function updateTariff(id) {
+            const val = document.getElementById(`rate-${id}`).value;
+            const res = await fetch(`${API_ADMIN}/update-tariff?id=${id}&rate=${val}`, { method: 'POST' });
+            const data = await res.json();
+            if (data.status === 'success') {
+                alert('Tarife güncellendi!');
+            } else {
+                alert('Hata: ' + data.message);
+            }
+        }
+
+        async function loadHistory() {
+            const res = await fetch(API_ADMIN + '/tickets');
+            const data = await res.json();
+
+            const tbody = document.getElementById('history-table');
+            tbody.innerHTML = ''; // Clear
+
+            data.forEach(t => {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                <td>${t.id}</td>
+                <td>${t.plateNumber}</td>
+                <td>${t.slotId}</td>
+                <td>${new Date(t.entryTime).toLocaleString()}</td>
+                <td>${t.exitTime ? new Date(t.exitTime).toLocaleString() : '-'}</td>
+                <td>${t.fee ? t.fee + ' TL' : '-'}</td>
+                <td>${t.status}</td>
+            `;
+                tbody.appendChild(tr);
+            });
+        }
+
+        async function loadAdminSlots() {
+            const res = await fetch(API_BASE + '/slots');
+            const slots = await res.json();
+            const container = document.getElementById('admin-slots-grid');
+            container.innerHTML = '';
+
+            slots.forEach(slot => {
+                const div = document.createElement('div');
+                div.className = `slot ${slot.occupied ? 'occupied' : 'empty'}`;
+                div.style.position = 'relative';
+
+                div.innerHTML = `
+                ${slot.id}
+                ${!slot.occupied ? `<button onclick="deleteSlot('${slot.id}')" style="background:#EF4444; font-size:0.7rem; padding:0.2rem; margin-top:0.5rem;">Sil</button>` : ''}
+            `;
+                container.appendChild(div);
+            });
+        }
+
+        async function addSlot() {
+            const id = document.getElementById('new-slot-id').value;
+            if (!id) return;
+
+            try {
+                const res = await fetch(`${API_ADMIN}/add-slot?slotId=${id}`, { method: 'POST' });
+                const data = await res.json();
+                if (data.status === 'success') {
+                    document.getElementById('new-slot-id').value = '';
+                    loadAdminSlots();
+                } else {
+                    alert('Hata: ' + data.message);
+                }
+            } catch (e) { alert('İşlem başarısız'); }
+        }
+
+        async function deleteSlot(id) {
+            if (!confirm(id + ' isimli yeri silmek istediğinize emin misiniz?')) return;
+
+            const res = await fetch(`${API_ADMIN}/delete-slot?slotId=${id}`, { method: 'DELETE' });
+            const data = await res.json();
+            if (data.status === 'success') {
+                loadAdminSlots();
+            } else {
+                alert('Hata: ' + data.message);
+            }
+        }
+
+        async function loadPendingPayments() {
+            const res = await fetch(API_ADMIN + '/pending-payments');
+            const tickets = await res.json();
+            const container = document.getElementById('pending-payments-list');
+
+            if (tickets.length === 0) {
+                container.innerHTML = '<em>Onay bekleyen ödeme yok.</em>';
+                return;
+            }
+
+            container.innerHTML = '';
+            tickets.forEach(t => {
+                const div = document.createElement('div');
+                div.style.background = '#374151';
+                div.style.padding = '1rem';
+                div.style.marginBottom = '0.5rem';
+                div.style.borderRadius = '8px';
+                div.style.display = 'flex';
+                div.style.justifyContent = 'space-between';
+                div.style.alignItems = 'center';
+
+                div.innerHTML = `
+                    <div>
+                        <strong>Plaka: ${t.plateNumber}</strong> <br>
+                        <small>Ücret: ${t.fee} TL</small>
+                    </div>
+                    <button onclick="confirmPayment(${t.id})" style="width:auto; background:var(--success); padding:0.5rem 1rem;">Onayla</button>
+                `;
+                container.appendChild(div);
+            });
+        }
+
+        async function confirmPayment(id) {
+            if (!confirm('Ödemeyi onaylıyor musunuz?')) return;
+
+            try {
+                const res = await fetch(`${API_ADMIN}/confirm-payment?ticketId=${id}`, { method: 'POST' });
+                const data = await res.json();
+                if (data.status === 'success') {
+                    loadPendingPayments();
+                    loadHistory();
+                    loadAdminSlots();
+                } else {
+                    alert('Hata: ' + data.message);
+                }
+            } catch (e) { alert('İşlem başarısız'); }
+        }
+
+        loadTariffs();
+        loadAdminSlots();
+        loadHistory();
+        loadPendingPayments();
+        // Auto refresh pending payments every 5 seconds
+        setInterval(loadPendingPayments, 5000);
+    </script>
+
+</body>
+
+</html>
